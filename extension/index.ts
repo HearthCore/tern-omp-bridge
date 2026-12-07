@@ -29,6 +29,12 @@ const CALLBACK_TIMEOUT_MS = 30_000;
 const LONG_POLL_MS = 19_000;
 const CLIENT_LEASE_MS = 35_000;
 const SHUTDOWN_DISPOSE_MS = 750;
+/**
+ * Whether this host paints Tern's node kinds. A plain terminal has no painter for Tern-only kinds
+ * (`el`, a Tern canvas tree), so recorded views are drawn only inside Tern; outside it the tool
+ * result keeps its text.
+ */
+const DRAWS_TERN_VIEWS = Boolean(process.env.TERN_PANE);
 
 type JsonPrimitive = string | number | boolean | null;
 type JsonValue = JsonPrimitive | JsonValue[] | { [key: string]: JsonValue };
@@ -235,6 +241,27 @@ function colNode(children: readonly UiNode[] | (() => readonly UiNode[]), props:
 	return new UiNode("col", { ...props, children });
 }
 
+const UI_NODE_FIELD_NAMES: Readonly<Record<string, true>> = {
+	children: true,
+	key: true,
+	ref: true,
+	reveal: true,
+	scroll: true,
+	onToggle: true,
+	onSelect: true,
+	onActivate: true,
+	onRange: true,
+	onAction: true,
+	onChange: true,
+	onEdit: true,
+	onUndo: true,
+	onSend: true,
+	onFocus: true,
+	onEvent: true,
+	onKey: true,
+	onPaste: true,
+};
+
 function toUiNode(
 	upstream: UpstreamNode,
 	interactive: boolean,
@@ -261,7 +288,13 @@ function toUiNode(
 	const children = upstream.c?.map((child, index) =>
 		toUiNode(child, interactive, `${path}/${key ?? index}`, depth + 1, count),
 	);
-	const attributes: Record<string, unknown> = { ...props };
+	const attributes: Record<string, unknown> = {};
+	for (const [name, value] of Object.entries(props)) {
+		if (UI_NODE_FIELD_NAMES[name]) continue;
+		attributes[name] = value;
+	}
+	// A wire `ref` is a data prop; UiNode's `ref` is a node callback, so it travels under its alias.
+	if (props.ref !== undefined) attributes.propRef = props.ref;
 	if (children && children.length > 0) attributes.children = children;
 	// Wire nodes carry a reveal/scroll request beside their props; UiNode takes them as attributes.
 	if (upstream.reveal !== undefined) attributes.reveal = upstream.reveal;
@@ -859,7 +892,7 @@ function viewBody(state: BridgeState | undefined, details: ExecDetails): UiNode 
 function textResult(details: ExecDetails | undefined, isError: boolean): UiNode {
 	const body: UiNode[] = [];
 	if (details) {
-		body.push(viewBody(undefined, details));
+		if (DRAWS_TERN_VIEWS) body.push(viewBody(undefined, details));
 		if (details.result !== undefined || details.action !== undefined) {
 			const output = details.action !== undefined
 				? { result: details.result ?? null, action: details.action }
